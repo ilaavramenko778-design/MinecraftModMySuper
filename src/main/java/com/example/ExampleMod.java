@@ -10,7 +10,6 @@ import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
@@ -27,12 +26,10 @@ import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
 import net.minecraft.world.entity.animal.Animal;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.phys.AABB;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -53,23 +50,10 @@ public class ExampleMod implements ModInitializer {
 	public static final EntityType<BuddyEntity> BUDDY_ENTITY = Registry.register(
 			BuiltInRegistries.ENTITY_TYPE,
 			ResourceLocation.fromNamespaceAndPath(MOD_ID, "buddy"),
-			EntityType.Builder.of(BuddyEntity::new, MobCategory.CREATURE)
-					.sized(0.6F, 1.8F)
-					.build("buddy")
+			EntityType.Builder.of(BuddyEntity::new, MobCategory.CREATURE).sized(0.6F, 1.8F).build("buddy")
 	);
 
-	public static String systemPrompt = "Ты — дерзкий, но верный напарник-игрок в Minecraft по имени Кай. " +
-			"Отвечай коротко (1-2 предложения), с характером, как реальный игрок, но всегда помогай другу. " +
-			"Если игрок просит: " +
-			"1) Пойти за ним -> добавь в конце [FOLLOW] " +
-			"2) Стоять на месте -> добавь [STAY] " +
-			"3) Найти еду / поохотиться -> добавь [FOOD] " +
-			"4) Добыть дерево -> добавь [MINE:log] " +
-			"5) Добыть камень/булыжник -> добавь [MINE:stone] " +
-			"6) Построить дом/укрытие -> добавь [BUILD:house] " +
-			"7) Построить башню -> добавь [BUILD:tower] " +
-			"8) Построить мост -> добавь [BUILD:bridge]";
-
+	public static String systemPrompt = "Ты дерзкий но верный напарник-игрок в Minecraft по имени Кай. Отвечай коротко (1-2 предложения), с характером, как реальный игрок. Если просят: пойти за тобой добавь [FOLLOW], стоять [STAY], найти еду [FOOD], добыть дерево [MINE:log], добыть камень [MINE:stone], построить дом [BUILD:house], башню [BUILD:tower], мост [BUILD:bridge].";
 	public static BuddyEntity activeBuddy = null;
 
 	@Override
@@ -81,9 +65,7 @@ public class ExampleMod implements ModInitializer {
 					.then(Commands.literal("spawn").executes(ctx -> {
 						ServerPlayer player = ctx.getSource().getPlayerOrException();
 						ServerLevel level = player.serverLevel();
-						if (activeBuddy != null && activeBuddy.isAlive()) {
-							activeBuddy.discard();
-						}
+						if (activeBuddy != null && activeBuddy.isAlive()) activeBuddy.discard();
 						BuddyEntity buddy = new BuddyEntity(BUDDY_ENTITY, level);
 						buddy.moveTo(player.getX() + 1.5, player.getY(), player.getZ() + 1.5, player.getYRot(), 0);
 						buddy.setCustomName(Component.literal("§b[ИИ] §fКай"));
@@ -91,51 +73,37 @@ public class ExampleMod implements ModInitializer {
 						buddy.owner = player;
 						level.addFreshEntity(buddy);
 						activeBuddy = buddy;
-						player.sendSystemMessage(Component.literal("§b[Кай] §fНу чё, погнали выживать? Пиши прямо в чат!"));
+						player.sendSystemMessage(Component.literal("§b[Кай] §fНу чё, погнали выживать? Пиши в чат!"));
 						return 1;
 					}))
-					.then(Commands.literal("prompt")
-							.then(Commands.argument("text", StringArgumentType.greedyString()).executes(ctx -> {
-								String newPrompt = StringArgumentType.getString(ctx, "text");
-								systemPrompt = newPrompt + " Команды в конце ответа: [FOLLOW], [STAY], [FOOD], [MINE:log], [MINE:stone], [BUILD:house], [BUILD:tower], [BUILD:bridge].";
-								ctx.getSource().sendSystemMessage(Component.literal("§a[Система] §fПромпт напарника обновлён!"));
-								return 1;
-							})))
+					.then(Commands.literal("prompt").then(Commands.argument("text", StringArgumentType.greedyString()).executes(ctx -> {
+						systemPrompt = StringArgumentType.getString(ctx, "text") + " Команды в конце: [FOLLOW], [STAY], [FOOD], [MINE:log], [MINE:stone], [BUILD:house], [BUILD:tower], [BUILD:bridge].";
+						ctx.getSource().sendSystemMessage(Component.literal("§a[Система] §fПромпт обновлён!"));
+						return 1;
+					})))
 			);
 		});
 
 		ServerMessageEvents.CHAT_MESSAGE.register((message, sender, params) -> {
-			String text = message.signedContent();
-			if (activeBuddy != null && activeBuddy.isAlive()) {
-				askAI(sender, activeBuddy, text);
-			}
+			if (activeBuddy != null && activeBuddy.isAlive()) askAI(sender, activeBuddy, message.signedContent());
 		});
 
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			if (activeBuddy != null && activeBuddy.isAlive()) {
-				activeBuddy.tickBuddy();
-			}
+			if (activeBuddy != null && activeBuddy.isAlive()) activeBuddy.tickBuddy();
 		});
 	}
 
 	private void askAI(ServerPlayer player, BuddyEntity buddy, String userMsg) {
 		CompletableFuture.runAsync(() -> {
 			try {
-				String fullQuery = systemPrompt + "\nИгрок говорит: " + userMsg;
-				String encoded = URLEncoder.encode(fullQuery, StandardCharsets.UTF_8);
+				String encoded = URLEncoder.encode(systemPrompt + "\nИгрок: " + userMsg, StandardCharsets.UTF_8);
 				HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
-				HttpRequest request = HttpRequest.newBuilder()
-						.uri(URI.create("https://pollinations.ai" + encoded))
-						.GET()
-						.build();
-				HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
-				String reply = response.body().trim();
+				HttpRequest request = HttpRequest.newBuilder().uri(URI.create("https://pollinations.ai" + encoded)).GET().build();
+				String reply = client.send(request, HttpResponse.BodyHandlers.ofString()).body().trim();
 
 				player.server.execute(() -> {
 					String cleanText = reply.replaceAll("\\[.*?\\]", "").trim();
-					if (!cleanText.isEmpty()) {
-						player.sendSystemMessage(Component.literal("§b<Кай> §f" + cleanText));
-					}
+					if (!cleanText.isEmpty()) player.sendSystemMessage(Component.literal("§b<Кай> §f" + cleanText));
 					if (reply.contains("[FOLLOW]")) buddy.setTask("FOLLOW", "");
 					else if (reply.contains("[STAY]")) buddy.setTask("STAY", "");
 					else if (reply.contains("[FOOD]")) buddy.setTask("FOOD", "");
@@ -146,9 +114,7 @@ public class ExampleMod implements ModInitializer {
 					else if (reply.contains("[BUILD:bridge]")) buddy.startBuild("bridge");
 				});
 			} catch (Exception e) {
-				player.server.execute(() ->
-						player.sendSystemMessage(Component.literal("§c[Кай] §7Связь барахлит, повтори ещё раз."))
-				);
+				player.server.execute(() -> player.sendSystemMessage(Component.literal("§c[Кай] §7Связь лагает, повтори.")));
 			}
 		});
 	}
@@ -161,16 +127,10 @@ public class ExampleMod implements ModInitializer {
 		private int buildStep = 0;
 		private BlockPos buildOrigin = null;
 
-		public BuddyEntity(EntityType<? extends PathfinderMob> type, net.minecraft.world.level.Level level) {
-			super(type, level);
-		}
+		public BuddyEntity(EntityType<? extends PathfinderMob> type, Level level) { super(type, level); }
 
 		public static AttributeSupplier.Builder createAttributes() {
-			return PathfinderMob.createMobAttributes()
-					.add(Attributes.MAX_HEALTH, 40.0)
-					.add(Attributes.MOVEMENT_SPEED, 0.35)
-					.add(Attributes.ATTACK_DAMAGE, 6.0)
-					.add(Attributes.FOLLOW_RANGE, 32.0);
+			return PathfinderMob.createMobAttributes().add(Attributes.MAX_HEALTH, 40.0).add(Attributes.MOVEMENT_SPEED, 0.35).add(Attributes.ATTACK_DAMAGE, 6.0).add(Attributes.FOLLOW_RANGE, 32.0);
 		}
 
 		@Override
@@ -180,11 +140,7 @@ public class ExampleMod implements ModInitializer {
 			this.goalSelector.addGoal(6, new RandomLookAroundGoal(this));
 		}
 
-		public void setTask(String task, String param) {
-			this.currentTask = task;
-			this.taskParam = param;
-			this.buildStep = 0;
-		}
+		public void setTask(String task, String param) { this.currentTask = task; this.taskParam = param; this.buildStep = 0; }
 
 		public void startBuild(String type) {
 			this.currentTask = "BUILD";
@@ -195,25 +151,17 @@ public class ExampleMod implements ModInitializer {
 
 		public void tickBuddy() {
 			if (owner == null || !owner.isAlive()) return;
-			if (actionCooldown > 0) {
-				actionCooldown--;
-				return;
-			}
+			if (actionCooldown > 0) { actionCooldown--; return; }
 
-			// Подбор дропа рядом
-			List<ItemEntity> items = this.level().getEntitiesOfClass(ItemEntity.class, this.getBoundingBox().inflate(2.5));
-			for (ItemEntity item : items) {
+			for (ItemEntity item : this.level().getEntitiesOfClass(ItemEntity.class, this.getBoundingBox().inflate(2.5))) {
 				owner.getInventory().add(item.getItem());
 				item.discard();
 			}
 
 			if ("FOLLOW".equals(currentTask)) {
 				double dist = this.distanceTo(owner);
-				if (dist > 18.0) {
-					this.teleportTo(owner.getX() + 1, owner.getY(), owner.getZ() + 1);
-				} else if (dist > 3.0) {
-					this.getNavigation().moveTo(owner, 1.15);
-				}
+				if (dist > 18.0) this.teleportTo(owner.getX() + 1, owner.getY(), owner.getZ() + 1);
+				else if (dist > 3.0) this.getNavigation().moveTo(owner, 1.15);
 			} else if ("FOOD".equals(currentTask)) {
 				List<Animal> animals = this.level().getEntitiesOfClass(Animal.class, this.getBoundingBox().inflate(16.0));
 				if (!animals.isEmpty()) {
@@ -225,7 +173,7 @@ public class ExampleMod implements ModInitializer {
 						actionCooldown = 12;
 					}
 				} else {
-					owner.sendSystemMessage(Component.literal("§b<Кай> §fЖивотных рядом не вижу, возвращаюсь к тебе."));
+					owner.sendSystemMessage(Component.literal("§b<Кай> §fЕды рядом не вижу, иду к тебе."));
 					setTask("FOLLOW", "");
 				}
 			} else if ("MINE".equals(currentTask)) {
@@ -248,4 +196,20 @@ public class ExampleMod implements ModInitializer {
 		}
 
 		private BlockPos findNearestBlock(String type, int radius) {
-      
+			BlockPos center = this.blockPosition();
+			BlockPos closest = null;
+			double minDist = Double.MAX_VALUE;
+			for (int x = -radius; x <= radius; x++) {
+				for (int y = -3; y <= 6; y++) {
+					for (int z = -radius; z <= radius; z++) {
+						BlockPos pos = center.offset(x, y, z);
+						Block block = this.level().getBlockState(pos).getBlock();
+						boolean match = ("log".equals(type) && (block == Blocks.OAK_LOG || block == Blocks.BIRCH_LOG || block == Blocks.SPRUCE_LOG || block == Blocks.DARK_OAK_LOG))
+								|| ("stone".equals(type) && (block == Blocks.STONE || block == Blocks.COBBLESTONE || block == Blocks.ANDESITE || block == Blocks.GRANITE));
+						if (match && pos.distSqr(center) < minDist) {
+							minDist = pos.distSqr(center);
+							closest = pos;
+						}
+					}
+				}
+				
