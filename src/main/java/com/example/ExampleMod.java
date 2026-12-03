@@ -207,9 +207,14 @@ public class ExampleMod implements ModInitializer {
 						boolean match = ("log".equals(type) && (block == Blocks.OAK_LOG || block == Blocks.BIRCH_LOG || block == Blocks.SPRUCE_LOG || block == Blocks.DARK_OAK_LOG))
 								|| ("stone".equals(type) && (block == Blocks.STONE || block == Blocks.COBBLESTONE || block == Blocks.ANDESITE || block == Blocks.GRANITE));
 						if (match && pos.distSqr(center) < minDist) {
-							minDist = pos.distSqr(center);
+							minDist = d;
 							closest = pos;
 						}
 					}
 				}
-				
+			}
+			return closest;
+		}
+
+		private void executeBuildStep() {
+			
